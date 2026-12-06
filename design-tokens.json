@@ -1,0 +1,25 @@
+{
+  "color": {
+    "light": {
+      "background": "#F3F5F6", "surface": "#E3E9ED", "input": "#FAFCFD",
+      "stroke": "#78838D", "text": "#141C23", "muted": "#505E6A",
+      "accent": "#9C4317", "warning": "#953719", "selected": "#17232C",
+      "selectedText": "#F8FCFF", "hover": "#D6E0E7", "rule": "#B2BFC9",
+      "disabled": "#596672", "focus": "#99501F"
+    },
+    "dark": {
+      "background": "#161B20", "surface": "#20272E", "input": "#1B2229",
+      "stroke": "#687987", "text": "#F0F5F7", "muted": "#B5C2CC",
+      "accent": "#FFC17A", "warning": "#FFAA8A", "selected": "#EDF3F7",
+      "selectedText": "#172129", "hover": "#2B3640", "rule": "#485763",
+      "disabled": "#9DAAB5", "focus": "#FFD191"
+    }
+  },
+  "typography": {
+    "font": {"brand": "Syncopate", "display": "Bahnschrift", "body": "Segoe UI", "data": "Consolas"},
+    "sizePt": {"brand": 19, "readout": 24, "dialogTitle": 16, "body": 10, "caption": 9}
+  },
+  "layout": {"width": 464, "height": 435, "dpi": 96, "margin": 16, "contentWidth": 432, "contentTop": 100, "contentHeight": 284, "actionHeight": 36, "gap": 8},
+  "stopAction": {"light": {"fill": "#9E3D24", "text": "#FFF8F4"}, "dark": {"fill": "#F5A27C", "text": "#231614"}},
+  "effect": {"radius": 0, "shadow": 0, "blur": 0, "transitionMs": 0}
+}

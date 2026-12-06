@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Output = (Join-Path $PSScriptRoot 'dist/ZapretTrayManager.exe'),
+    [string]$Output = (Join-Path $PSScriptRoot 'dist/zapreticle.exe'),
     [string]$FlowsealArchive
 )
 
@@ -19,6 +19,10 @@ $arguments = @(
 $icon = Join-Path $source 'app.ico'
 if (Test-Path -LiteralPath $icon) { $arguments += "/win32icon:$icon" }
 $arguments += (Get-ChildItem -LiteralPath $source -Filter '*.cs').FullName
+$arguments += 'WindowsBase', 'PresentationCore' | ForEach-Object { '/r:' + (Join-Path (Split-Path $compiler) "WPF/$_.dll") }
+$arguments += Get-ChildItem -LiteralPath (Join-Path $source 'icons') -Filter '*.svg' | ForEach-Object { "/resource:$($_.FullName),Phosphor.$($_.Name)" }
+$arguments += "/resource:$source/icons/LICENSE.txt,Phosphor.LICENSE.txt"
+$arguments += "/resource:$source/fonts/Syncopate-Bold.ttf,Syncopate-Bold.ttf", "/resource:$source/fonts/LICENSE.txt,Syncopate.LICENSE.txt"
 & $compiler @arguments
 if ($LASTEXITCODE -ne 0) { throw "C# compilation failed ($LASTEXITCODE)." }
 Get-Item -LiteralPath $outputPath
@@ -32,7 +36,8 @@ if ($FlowsealArchive) {
 
     $dist = Split-Path -Parent $outputPath
     $staging = Join-Path $dist ('.package-' + [guid]::NewGuid().ToString('N'))
-    $packageName = 'ZapretTrayManager-2.0.0'
+    $managerVersion = (Get-Item -LiteralPath $outputPath).VersionInfo.ProductVersion
+    $packageName = "zapreticle-$managerVersion"
     $portable = Join-Path $staging $packageName
     $packageZip = Join-Path $dist "$packageName-portable.zip"
     New-Item -ItemType Directory -Path $staging | Out-Null
@@ -40,8 +45,10 @@ if ($FlowsealArchive) {
         Expand-Archive -LiteralPath $archive -DestinationPath $staging
         New-Item -ItemType Directory -Path $portable | Out-Null
         Move-Item -LiteralPath (Join-Path $staging 'zapret-discord-youtube-2.0.0') -Destination (Join-Path $portable 'zapret')
-        Copy-Item -LiteralPath $outputPath -Destination (Join-Path $portable 'ZapretTrayManager.exe')
+        Copy-Item -LiteralPath $outputPath -Destination (Join-Path $portable 'zapreticle.exe')
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination $portable
+        Copy-Item -LiteralPath (Join-Path $source 'fonts/LICENSE.txt') -Destination (Join-Path $portable 'Syncopate-LICENSE.txt')
+        Copy-Item -LiteralPath (Join-Path $source 'icons/LICENSE.txt') -Destination (Join-Path $portable 'Phosphor-LICENSE.txt')
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $stagedZip = Join-Path $staging "$packageName-portable.zip"
         [IO.Compression.ZipFile]::CreateFromDirectory($portable, $stagedZip, [IO.Compression.CompressionLevel]::Optimal, $true)

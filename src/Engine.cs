@@ -7,22 +7,24 @@ using System.Linq;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.ServiceProcess;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 using Microsoft.Win32.SafeHandles;
+using Microsoft.Win32;
 
 namespace ZapretTrayManager
 {
     public sealed class Settings
     {
-        public Settings() { auto_update = true; }
-
+        public Settings() { terminal_effects = true; }
         public string selected { get; set; }
         public bool auto_start { get; set; }
         public bool auto_enable { get; set; }
-        public bool auto_update { get; set; }
+        public string theme { get; set; }
+        public bool terminal_effects { get; set; }
         public string[] vpn_exclude { get; set; }
 
         internal static Settings Load(string state)
@@ -91,7 +93,7 @@ namespace ZapretTrayManager
         internal string Prepare(string strategy, Settings settings)
         {
             if (!package.Strategies().Contains(strategy, StringComparer.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Выберите стратегию Zapret 2.");
+                throw new InvalidOperationException("Выберите стратегию zapret 2.");
             var input = File.ReadAllLines(Path.Combine(package.Root, strategy), Encoding.UTF8);
             int launch = Array.FindIndex(input, line => Regex.IsMatch(line.TrimStart(),
                 @"^start\s+""[^""]+""\s+/min\s+""%BIN%winws2\.exe""\s+", RegexOptions.IgnoreCase));
@@ -178,6 +180,100 @@ namespace ZapretTrayManager
             finally { launcher.Dispose(); launcher = null; }
         }
 
+        static readonly string[] EngineNames = { "winws", "winws2" };
+
+        bool IsInstallationFile(string path, string name)
+        {
+            if (String.IsNullOrEmpty(path)) return false;
+            var file = Path.Combine(package.Root, "bin", name);
+            return String.Equals(Path.GetFullPath(path), file, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal bool HasInstallationEngine()
+        {
+            return VisitInstallationEngines(process => true);
+        }
+
+        bool VisitInstallationEngines(Func<Process, bool> visit)
+        {
+            bool found = false;
+            foreach (var name in EngineNames)
+            {
+                var processes = Process.GetProcessesByName(name);
+                try
+                {
+                    foreach (var process in processes)
+                    {
+                        if (!IsInstallationFile(Native.ExecutablePath(process.Id), name + ".exe")) continue;
+                        if (visit(process)) found = true;
+                    }
+                }
+                finally { foreach (var process in processes) process.Dispose(); }
+            }
+            return found;
+        }
+
+        internal void StopInstallation()
+        {
+            Stop();
+            StopLocalService("zapret", EngineNames.Select(name => name + ".exe").ToArray());
+            VisitInstallationEngines(process =>
+            {
+                try
+                {
+                    if (process.HasExited) return false;
+                    process.Kill();
+                    if (!process.WaitForExit(3000))
+                        throw new IOException("Процесс " + process.ProcessName + " ещё удерживает папку zapret.");
+                    return true;
+                }
+                catch (InvalidOperationException) { return false; }
+                catch (Win32Exception error)
+                {
+                    if (!IsAlive(process)) return false;
+                    throw new IOException("Не удалось остановить zapret из этой папки. Проверьте права администратора.", error);
+                }
+            });
+            if (HasInstallationEngine()) throw new IOException("В этой папке всё ещё есть запущенный winws.");
+            // A driver in this portable folder can hold the SYS file after winws exits.
+            if (!OtherEngineRunning())
+            {
+                StopLocalService("WinDivert", "WinDivert64.sys", "WinDivert32.sys");
+                StopLocalService("WinDivert14", "WinDivert64.sys", "WinDivert32.sys");
+            }
+        }
+
+        void StopLocalService(string name, params string[] fileNames)
+        {
+            string image;
+            using (var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + name))
+                image = key == null ? null : key.GetValue("ImagePath") as string;
+            if (String.IsNullOrWhiteSpace(image)) return;
+            image = Environment.ExpandEnvironmentVariables(image.Trim());
+            if (image.StartsWith(@"\??\", StringComparison.Ordinal)) image = image.Substring(4);
+            else if (image.StartsWith(@"\\?\", StringComparison.Ordinal)) image = image.Substring(4);
+            bool owned = fileNames.Select(file => Path.Combine(package.Root, "bin", file)).Any(path =>
+                image.Equals(path, StringComparison.OrdinalIgnoreCase) ||
+                image.Equals("\"" + path + "\"", StringComparison.OrdinalIgnoreCase) ||
+                image.StartsWith("\"" + path + "\" ", StringComparison.OrdinalIgnoreCase) ||
+                image.StartsWith(path + " ", StringComparison.OrdinalIgnoreCase));
+            if (!owned) return;
+            using (var service = new ServiceController(name))
+            {
+                try
+                {
+                    var state = service.Status;
+                    if (state == ServiceControllerStatus.Stopped) return;
+                    if (state != ServiceControllerStatus.StopPending) service.Stop();
+                    service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(4));
+                }
+                catch (InvalidOperationException error)
+                {
+                    throw new IOException("Не удалось остановить службу " + name + " из этой папки. Проверьте права администратора.", error);
+                }
+            }
+        }
+
         public void Dispose() { Stop(); }
     }
 
@@ -241,6 +337,20 @@ namespace ZapretTrayManager
         static extern bool TerminateProcess(IntPtr process, uint code);
         [DllImport("kernel32")]
         static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32")]
+        static extern SafeFileHandle OpenProcess(uint access, bool inherit, int id);
+        [DllImport("kernel32", CharSet = CharSet.Unicode)]
+        static extern bool QueryFullProcessImageName(SafeFileHandle process, uint flags, StringBuilder name, ref int length);
+
+        internal static string ExecutablePath(int id)
+        {
+            using (var process = OpenProcess(0x1000, false, id)) // PROCESS_QUERY_LIMITED_INFORMATION
+            {
+                int length = 32768;
+                var path = new StringBuilder(length);
+                return !process.IsInvalid && QueryFullProcessImageName(process, 0, path, ref length) ? path.ToString() : null;
+            }
+        }
 
         internal static void Drain(SafeFileHandle job)
         {

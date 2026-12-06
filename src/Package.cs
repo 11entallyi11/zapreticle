@@ -8,6 +8,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
@@ -186,14 +187,16 @@ namespace ZapretTrayManager
             }
         }
 
-        internal Task<string> Download(Release release)
+        internal Task<string> Download(Release release, CancellationToken cancellation = default(CancellationToken))
         {
             return Task.Run(() =>
             {
                 string path = Path.Combine(Path.GetDirectoryName(Root), ".zapret-download-" + Guid.NewGuid().ToString("N") + ".zip");
                 try
                 {
-                    using (var response = Request(release.Url).GetResponse())
+                    var request = Request(release.Url);
+                    using (cancellation.Register(request.Abort))
+                    using (var response = request.GetResponse())
                     using (var source = response.GetResponseStream())
                     using (var output = File.Create(path))
                     {
@@ -284,7 +287,7 @@ namespace ZapretTrayManager
                 var candidates = new[] { stage }.Concat(Directory.GetDirectories(stage))
                     .Where(dir => IsReady(dir) && ReadVersion(dir) == release.Version).ToArray();
                 if (candidates.Length != 1)
-                    throw new InvalidDataException("В ZIP нет единственной полной сборки Zapret " + release.Version + ".");
+                    throw new InvalidDataException("В ZIP нет единственной полной сборки zapret " + release.Version + ".");
                 string payload = candidates[0];
                 Recover();
                 KeepLocalData(payload);

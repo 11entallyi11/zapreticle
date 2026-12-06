@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zapreticle · дизайн-система</title>
+<style>
+  @font-face { font-family:Syncopate; src:url("src/fonts/Syncopate-Bold.ttf") format("truetype"); font-weight:700; font-display:swap; }
+  :root {
+    color-scheme: light;
+    --background:#F3F5F6; --surface:#E3E9ED; --input:#FAFCFD; --stroke:#78838D;
+    --text:#141C23; --muted:#505E6A; --accent:#9C4317; --warning:#953719;
+    --selected:#17232C; --selected-text:#F8FCFF; --hover:#D6E0E7; --rule:#B2BFC9;
+    --disabled:#596672; --focus:#99501F;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --background:#161B20; --surface:#20272E; --input:#1B2229; --stroke:#687987;
+    --text:#F0F5F7; --muted:#B5C2CC; --accent:#FFC17A; --warning:#FFAA8A;
+    --selected:#EDF3F7; --selected-text:#172129; --hover:#2B3640; --rule:#485763;
+    --disabled:#9DAAB5; --focus:#FFD191;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--background); color:var(--text); font-family:"Segoe UI",sans-serif; font-size:13.33px; }
+  main { max-width:32rem; margin:2rem auto; padding:16px; }
+  h1, h2 { font-family:Bahnschrift,"Segoe UI",sans-serif; font-weight:700; }
+  h1 { margin:0; font-family:Syncopate,Bahnschrift,"Segoe UI",sans-serif; font-size:25.33px; }
+  h2 { margin:4px 0 16px; font-size:32px; }
+  h3 { font-family:Consolas,monospace; font-size:12px; color:var(--muted); }
+  .technical { font-family:Consolas,monospace; font-size:12px; color:var(--muted); }
+  .strip,.row,.actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .strip,.row { justify-content:space-between; }
+  .row { padding:8px 0; border-top:1px solid var(--rule); }
+  .strip { padding-bottom:16px; }
+  .sample { padding:16px 0; border-block:1px solid var(--rule); }
+  select,button { min-height:36px; border:1px solid var(--stroke); border-radius:0; padding:0 12px; font:inherit; }
+  select { background:var(--input); color:inherit; }
+  button { background:var(--surface); color:inherit; cursor:pointer; }
+  button:not(:disabled):not(.primary):not([aria-pressed="true"]):hover { background:var(--hover); color:var(--text); }
+  [aria-pressed="true"],button.primary { background:var(--selected); color:var(--selected-text); }
+  [aria-pressed="true"]:hover,button.primary:hover { background:var(--selected); color:var(--selected-text); }
+  button:disabled { color:var(--disabled); cursor:default; }
+  :focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  output { display:block; min-height:20px; margin-top:12px; color:var(--muted); }
+  output[data-warning="true"] { color:var(--warning); }
+  a { color:var(--accent); }
+</style>
+<main>
+  <header class="strip">
+    <h1>zapret.icle</h1>
+    <div class="actions" aria-label="Цветовая палитра">
+      <button type="button" value="light" aria-pressed="true">Светлая</button>
+      <button type="button" value="dark" aria-pressed="false">Тёмная</button>
+    </div>
+  </header>
+  <section class="sample" aria-labelledby="sample-title">
+    <div class="technical">ОБРАЗЕЦ СОСТОЯНИЯ</div>
+    <h2 id="sample-title">Выключен</h2>
+    <label class="technical" for="state">СТАТУС</label>
+    <select id="state">
+      <option value="ready">Установлен</option>
+      <option value="empty">Нет пакета</option>
+      <option value="error">Ошибка обновления</option>
+    </select>
+    <output id="message" for="state" aria-live="polite"></output>
+  </section>
+  <section aria-labelledby="components">
+    <h3 id="components">РОЛИ КОМПОНЕНТОВ</h3>
+    <div class="row"><span>Основное действие</span><button type="button" id="sample-action" class="primary">Включить zapret</button></div>
+    <div class="row"><span>Вторичное действие</span><button type="button" id="sample-secondary">Результаты</button></div>
+    <div class="row"><span>Недоступное действие</span><button type="button" disabled>Остановить проверку</button></div>
+    <div class="row"><span>Ссылка</span><a href="https://t.me/prodbyill">111.studio</a></div>
+  </section>
+</main>
+<script>
+  const palettes = document.querySelectorAll('button[aria-pressed]');
+  for (const button of palettes) button.addEventListener('click', () => {
+    document.documentElement.dataset.theme = button.value;
+    for (const option of palettes) option.setAttribute('aria-pressed', String(option === button));
+  });
+  const copy = {
+    ready: ['Выключен', 'Установленная стратегия доступна.', 'Включить zapret'],
+    empty: ['Нет пакета', 'Доступна установка Flowseal.', 'К установке'],
+    error: ['Выключен', 'GitHub недоступен. Повторите проверку позже.', 'Проверить обновления']
+  };
+  const state = document.querySelector('#state');
+  const title = document.querySelector('#sample-title');
+  const message = document.querySelector('#message');
+  const action = document.querySelector('#sample-action');
+  function showState() {
+    const [heading, feedback, label] = copy[state.value];
+    title.textContent = heading;
+    message.textContent = feedback;
+    message.dataset.warning = String(state.value === 'error');
+    action.textContent = label;
+  }
+  state.addEventListener('change', showState);
+  action.addEventListener('click', () => { message.textContent = 'Предпросмотр действия · Windows-приложение не запущено.'; });
+  document.querySelector('#sample-secondary').addEventListener('click', () => {
+    message.textContent = 'Пример вторичного действия · открытие результатов.';
+  });
+  showState();
+</script>

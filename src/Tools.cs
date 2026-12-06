@@ -20,25 +20,64 @@ namespace ZapretTrayManager
     internal sealed partial class MainWindow
     {
         static readonly string[] UserListNames = { "list-general-user.txt", "list-exclude-user.txt", "ipset-exclude-user.txt" };
+        static readonly string[] UserListDefaults = {
+            "# Пример домена\r\ndomain.example.abc\r\n", "domain.example.abc\r\n", "203.0.113.113/32\r\n"
+        };
         static readonly string[] YouTubeValues = { "disabled", "ws-disorder", "ws-disorder2", "ws-fake" };
         ComboBox userGroup;
         TextBox listEditor;
         string loadedList;
         bool changingList;
         CancellationTokenSource tests;
+        readonly Dictionary<string, string> strategyScores = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Label strategyResult;
+        string testingStrategy;
+        Button testCurrent, testAll, cancelTest, resetNetwork;
+        Label diagnosticHint;
+        Panel profileOptions, profileLists;
+        Button showOptions, showLists;
+        readonly Label[] profileValues = new Label[4];
+
+        static string StartupCommand(string path) { return "\"" + path + "\" --startup"; }
+
+        static string PreviousStartupCommand()
+        {
+            return StartupCommand(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ZapretTrayManager.exe"));
+        }
+
+        void MigrateStartupCommand()
+        {
+            if (!settings.auto_start) return;
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(RunKey, true))
+                {
+                    if (key != null && String.Equals(key.GetValue(StartupValue) as string,
+                        PreviousStartupCommand(), StringComparison.OrdinalIgnoreCase))
+                        key.SetValue(StartupValue, StartupCommand(Application.ExecutablePath));
+                }
+            }
+            catch (UnauthorizedAccessException) { }
+            catch (System.Security.SecurityException) { }
+        }
 
         void BuildSettings(Panel panel)
         {
-            CheckAt(panel, "Автозапуск менеджера в трее", 0, settings.auto_start, value =>
+            MonoLabel(panel, "ЦВЕТОВАЯ ПАЛИТРА", 0, 0, 208, 36, Tone.Muted);
+            lightTheme = ButtonAt(panel, "Светлая", 224, 0, 100, UiMetrics.ActionHeight, () => ChangeTheme("light"));
+            darkTheme = ButtonAt(panel, "Тёмная", 324 + UiMetrics.Gap, 0, 100, UiMetrics.ActionHeight, () => ChangeTheme("dark"));
+            Rule(panel, 0, 48, 432, 1);
+            CheckAt(panel, "Автозапуск менеджера в трее", 56, settings.auto_start, value =>
             {
                 if (busy) throw new InvalidOperationException("Дождитесь завершения операции.");
                 using (var key = Registry.CurrentUser.CreateSubKey(RunKey))
                 {
-                    if (value) key.SetValue(StartupValue, "\"" + Application.ExecutablePath + "\" --startup");
+                    if (value) key.SetValue(StartupValue, StartupCommand(Application.ExecutablePath));
                     else
                     {
                         var registered = key.GetValue(StartupValue) as string;
-                        if (registered != null && registered.IndexOf("ZapretTrayManager.exe", StringComparison.OrdinalIgnoreCase) >= 0)
+                        if (String.Equals(registered, StartupCommand(Application.ExecutablePath), StringComparison.OrdinalIgnoreCase) ||
+                            String.Equals(registered, PreviousStartupCommand(), StringComparison.OrdinalIgnoreCase))
                             key.DeleteValue(StartupValue, false);
                     }
                 }
@@ -46,31 +85,108 @@ namespace ZapretTrayManager
                 settings.Save(package.State);
                 Notice("Настройка автозапуска сохранена.");
             });
-            CheckAt(panel, "Автовключение Zapret с правами администратора", 33, settings.auto_enable, value =>
+            CheckAt(panel, "Автовключение zapret с правами администратора", 88, settings.auto_enable, value =>
             {
                 EnsureEditable();
                 settings.auto_enable = value;
                 settings.Save(package.State);
             });
-            CheckAt(panel, "Ставить обновления, когда Zapret выключен", 66, settings.auto_update, value =>
+            CheckAt(panel, "Терминальные эффекты", 120, settings.terminal_effects, value =>
             {
                 if (busy) throw new InvalidOperationException("Дождитесь завершения операции.");
-                settings.auto_update = value;
-                settings.Save(package.State);
+                settings.terminal_effects = value;
+                try { settings.Save(package.State); }
+                catch { settings.terminal_effects = !value; throw; }
+                if (!value) signal.CancelPulse();
             });
-            LabelAt(panel, "Параметры стратегии", 0, 110, 416, 27, 11, white, true);
-            ButtonAt(panel, "YouTube WS", 0, 145, 202, 39, EditYouTube);
-            ButtonAt(panel, "Игровой фильтр", 214, 145, 202, 39, EditGame);
-            ButtonAt(panel, "VPN-исключения", 0, 193, 202, 39, EditVpn);
-            ButtonAt(panel, "IPSet", 214, 193, 202, 39, EditIpSet);
+            Rule(panel, 0, 168, 432, 1);
+            updateStatus = LabelAt(panel, "Обновления Flowseal", 0, 180, 432, 36, UiMetrics.BodySize, muted);
+            update = ButtonAt(panel, "Проверить обновления", 220, 228, 212, UiMetrics.ActionHeight, null);
+            update.Click += async (s, e) => await UpdateClick();
+            SetPrimary(update, true);
+        }
+
+        void BuildProfiles(Panel panel)
+        {
+            Rule(panel, 0, 34, 432, 1);
+            showOptions = TabAt(panel, "Параметры", 0, 0, 112, 34, () => ShowProfilePage(false));
+            showLists = TabAt(panel, "Списки", 112, 0, 88, 34, () => ShowProfilePage(true));
+            profileOptions = new Panel { Bounds = new Rectangle(0, 48, 432, 224) };
+            profileLists = new Panel { Bounds = profileOptions.Bounds };
+            panel.Controls.Add(profileOptions);
+            panel.Controls.Add(profileLists);
+            AddProfileRow(0, "Игровой фильтр", EditGame);
+            AddProfileRow(1, "IPSet", EditIpSet);
+            AddProfileRow(2, "YouTube WS", EditYouTube);
+            AddProfileRow(3, "VPN-исключения", EditVpn);
+            BuildLists(profileLists);
+            ShowProfilePage(false);
+        }
+
+        void AddProfileRow(int index, string text, Action action)
+        {
+            int y = 52 * index;
+            LabelAt(profileOptions, text, 0, y + 3, 188, 40, UiMetrics.BodySize, white, true);
+            profileValues[index] = LabelAt(profileOptions, "—", 192, y + 3, 132, 40, UiMetrics.CaptionSize, muted);
+            profileValues[index].Name = "profile-value-" + index;
+            profileValues[index].AccessibleName = text + " · текущий режим";
+            var edit = ButtonAt(profileOptions, "Изменить", 332, y + 8, 100, UiMetrics.ActionHeight, action);
+            edit.AccessibleName = "Изменить " + text;
+            Rule(profileOptions, 0, y + 51, 432, 1);
+        }
+
+        void RefreshProfileSummaries()
+        {
+            if (mountedVersion == null || busy) return;
+            profileValues[2].Text = ReadProfileValue(() =>
+            {
+                var mode = SettingValue(ReadUtility("youtube_ws.enabled"), "mode", "ws-disorder");
+                return mode == "disabled" ? "Выключен" : mode;
+            });
+            profileValues[0].Text = ReadProfileValue(() =>
+            {
+                var lines = ReadUtility("game_filter.enabled");
+                var mode = SettingValue(lines, "mode", lines.FirstOrDefault() ?? "disabled").Trim().ToLowerInvariant();
+                return mode == "all" ? "TCP и UDP" : mode == "tcp" ? "Только TCP" : mode == "udp" ? "Только UDP" : "Выключен";
+            });
+            profileValues[3].Text = "Исключений: " + (settings.vpn_exclude ?? new string[0]).Length;
+            profileValues[1].Text = ReadProfileValue(() =>
+            {
+                var path = ListPath("ipset-all.txt");
+                return File.Exists(path) ? IpSetModes[IpSetMode(File.ReadAllText(path))] : "—";
+            });
+        }
+
+        static string ReadProfileValue(Func<string> read)
+        {
+            try { return read(); }
+            catch (IOException) { return "Недоступно"; }
+            catch (UnauthorizedAccessException) { return "Недоступно"; }
+        }
+
+        string[] ReadUtility(string name)
+        {
+            var path = Utility(name);
+            return File.Exists(path) ? File.ReadAllLines(path) : new string[0];
+        }
+
+        void ShowProfilePage(bool lists)
+        {
+            profileOptions.Visible = !lists;
+            profileLists.Visible = lists;
+            SetPrimary(showOptions, !lists);
+            SetPrimary(showLists, lists);
+            showOptions.AccessibleDescription = lists ? "" : "Текущий раздел профилей";
+            showLists.AccessibleDescription = lists ? "Текущий раздел профилей" : "";
+            if (lists && !listEditor.Modified) Guard(LoadUserList);
         }
 
         void CheckAt(Panel panel, string text, int y, bool initial, Action<bool> save)
         {
             bool restoring = false;
-            var check = new CheckBox { Text = text, AccessibleName = text, Checked = initial,
-                ForeColor = white, BackColor = surface, Padding = new Padding(9, 0, 0, 0),
-                Bounds = new Rectangle(0, y, 416, 29) };
+            var check = new PanelCheckBox(() => palette) { Text = text, AccessibleName = text, Checked = initial,
+                ForeColor = white, BackColor = surface,
+                Bounds = new Rectangle(0, y, UiMetrics.ContentWidth, 32), Font = new Font(UiMetrics.BodyFont, UiMetrics.BodySize) };
             check.CheckedChanged += (s, e) =>
             {
                 if (restoring) return;
@@ -89,20 +205,42 @@ namespace ZapretTrayManager
         void EnsureEditable()
         {
             if (busy) throw new InvalidOperationException("Дождитесь завершения операции.");
-            if (!Package.IsReady(package.Root)) throw new InvalidOperationException("Сначала установите Zapret 2.");
+            if (!Package.IsReady(package.Root)) throw new InvalidOperationException("Сначала установите zapret 2.");
         }
 
         void ChangedStrategySettings()
         {
-            Notice(engine.Running ? "Сохранено. Перезапустите Zapret, чтобы применить изменения." : "Настройки сохранены.");
+            RefreshProfileSummaries();
+            Notice(engine.Running ? "Сохранено. Перезапустите zapret, чтобы применить изменения." : "Настройки сохранены.");
         }
 
         Form Dialog(string title, int height)
         {
             return new Form { Text = title, ClientSize = new Size(398, height),
-                StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
+                StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.None,
                 MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, BackColor = background,
                 ForeColor = white, Font = Font, AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96, 96) };
+        }
+
+        void ShowPanelDialog(Form dialog)
+        {
+            const int header = 52;
+            dialog.ClientSize = new Size(dialog.ClientSize.Width, dialog.ClientSize.Height + header);
+            foreach (Control child in dialog.Controls) child.Top += header;
+            var title = LabelAt(dialog, dialog.Text, 16, 8, 320, 36, 16, white, true);
+            title.Font = new Font(UiMetrics.DisplayFont, 16, FontStyle.Bold);
+            title.MouseDown += (s, e) => BeginDrag(dialog, e);
+            var close = (PanelButton)ButtonAt(dialog, "Закрыть", 350, 8, 32, 36, () => dialog.DialogResult = DialogResult.Cancel);
+            close.Chrome = true;
+            close.IconName = "x";
+            close.Font = new Font(UiMetrics.BodyFont, 14);
+            Rule(dialog, 16, 47, 366, 1);
+            dialog.Paint += (s, e) =>
+            {
+                using (var border = new Pen(palette.Stroke))
+                    e.Graphics.DrawRectangle(border, 0, 0, dialog.ClientSize.Width - 1, dialog.ClientSize.Height - 1);
+            };
+            dialog.ShowDialog(this);
         }
 
         void SaveDialog(Form dialog, int y, Action save)
@@ -133,7 +271,7 @@ namespace ZapretTrayManager
                     Package.WriteText(path, "mode=" + YouTubeValues[combo.SelectedIndex] + "\r\n");
                     ChangedStrategySettings();
                 });
-                dialog.ShowDialog(this);
+                ShowPanelDialog(dialog);
             }
         }
 
@@ -162,7 +300,7 @@ namespace ZapretTrayManager
                         "\r\nudp=" + udp.Text.Trim() + "\r\n");
                     ChangedStrategySettings();
                 });
-                dialog.ShowDialog(this);
+                ShowPanelDialog(dialog);
             }
         }
 
@@ -189,9 +327,9 @@ namespace ZapretTrayManager
             var adapters = NetworkInterface.GetAllNetworkInterfaces().OrderBy(item => item.Name).ToArray();
             using (var dialog = Dialog("VPN-исключения", 263))
             {
-                LabelAt(dialog, "Отметьте интерфейсы, которые Zapret должен пропускать", 16, 9, 366, 38, 9, white);
+                LabelAt(dialog, "Отметьте интерфейсы, которые zapret должен пропускать", 16, 9, 366, 38, 9, white);
                 var list = new CheckedListBox { Bounds = new Rectangle(16, 51, 366, 146),
-                    BackColor = surface, ForeColor = white, CheckOnClick = true, AccessibleName = "Сетевые интерфейсы" };
+                    BackColor = palette.Input, ForeColor = white, CheckOnClick = true, AccessibleName = "Сетевые интерфейсы" };
                 dialog.Controls.Add(list);
                 var selected = settings.vpn_exclude ?? new string[0];
                 foreach (var adapter in adapters) list.Items.Add(adapter.Name, selected.Contains(adapter.Id, StringComparer.OrdinalIgnoreCase));
@@ -203,11 +341,18 @@ namespace ZapretTrayManager
                     settings.Save(package.State);
                     ChangedStrategySettings();
                 });
-                dialog.ShowDialog(this);
+                ShowPanelDialog(dialog);
             }
         }
 
         string ListPath(string file) { return Path.Combine(package.Root, "lists", file); }
+
+        static readonly string[] IpSetModes = { "Список Flowseal", "Все адреса", "Пустой список" };
+        static int IpSetMode(string value)
+        {
+            var active = value.Trim();
+            return active.Length == 0 ? 1 : active == "203.0.113.113/32" ? 2 : 0;
+        }
 
         void EditIpSet()
         {
@@ -219,8 +364,8 @@ namespace ZapretTrayManager
             {
                 LabelAt(dialog, "Список адресов игрового фильтра", 16, 10, 366, 25, 10, white);
                 var combo = ComboAt(dialog, "Режим IPSet", 16, 45, 366);
-                combo.Items.AddRange(new[] { "Список Flowseal", "Все адреса", "Пустой список" });
-                combo.SelectedIndex = active.Trim().Length == 0 ? 1 : active.Trim() == "203.0.113.113/32" ? 2 : 0;
+                combo.Items.AddRange(IpSetModes);
+                combo.SelectedIndex = IpSetMode(active);
                 SaveDialog(dialog, 95, () =>
                 {
                     if (!String.IsNullOrWhiteSpace(active) && active.Trim() != "203.0.113.113/32")
@@ -235,13 +380,13 @@ namespace ZapretTrayManager
                     Package.WriteText(path, value);
                     ChangedStrategySettings();
                 });
-                dialog.ShowDialog(this);
+                ShowPanelDialog(dialog);
             }
         }
 
         TextBox EditAt(Control parent, string name, int x, int y, int width, int height, string value = "", bool multiline = false)
         {
-            var box = new TextBox { AccessibleName = name, Multiline = multiline, Text = value, BackColor = surface,
+            var box = new TextBox { AccessibleName = name, Multiline = multiline, Text = value, BackColor = palette.Input,
                 ForeColor = white, BorderStyle = BorderStyle.FixedSingle, ScrollBars = multiline ? ScrollBars.Vertical : ScrollBars.None,
                 Bounds = new Rectangle(x, y, width, height) };
             parent.Controls.Add(box);
@@ -250,9 +395,10 @@ namespace ZapretTrayManager
 
         void BuildLists(Panel panel)
         {
-            userGroup = ComboAt(panel, "Тип пользовательского списка", 0, 1, 416);
+            userGroup = ComboAt(panel, "Тип пользовательского списка", 0, 0, UiMetrics.ContentWidth);
             userGroup.Items.AddRange(new[] { "Домены для обработки", "Исключённые домены", "Исключённые IP-адреса" });
-            listEditor = EditAt(panel, "Пользовательские записи", 0, 38, 416, 164, "", true);
+            listEditor = EditAt(panel, "Пользовательские записи", 0, 40, UiMetrics.ContentWidth, 132, "", true);
+            listEditor.Font = new Font(UiMetrics.DataFont, UiMetrics.BodySize);
             userGroup.SelectedIndexChanged += (s, e) =>
             {
                 if (changingList) return;
@@ -267,7 +413,7 @@ namespace ZapretTrayManager
                 Guard(LoadUserList);
             };
             userGroup.SelectedIndex = 0;
-            var save = ButtonAt(panel, "Сохранить список", 0, 216, 205, 36, () =>
+            var save = ButtonAt(panel, "Сохранить список", 0, 184, 176, UiMetrics.ActionHeight, () =>
             {
                 EnsureEditable();
                 string text = listEditor.Text;
@@ -278,7 +424,7 @@ namespace ZapretTrayManager
                 ChangedStrategySettings();
             });
             SetPrimary(save, true);
-            ButtonAt(panel, "Открыть папку", 214, 216, 202, 36, () =>
+            ButtonAt(panel, "Открыть папку", 184, 184, 152, UiMetrics.ActionHeight, () =>
             {
                 EnsureEditable();
                 Process.Start(ListPath(""));
@@ -287,26 +433,62 @@ namespace ZapretTrayManager
 
         void LoadUserList()
         {
-            if (userGroup.SelectedIndex < 0) return;
-            loadedList = UserListNames[userGroup.SelectedIndex];
+            int index = userGroup.SelectedIndex;
+            if (index < 0) return;
+            loadedList = UserListNames[index];
             var path = ListPath(loadedList);
-            listEditor.Text = File.Exists(path) ? File.ReadAllText(path) : "";
+            if (File.Exists(path)) listEditor.Text = File.ReadAllText(path);
+            else if (mountedVersion != null || Package.IsReady(package.Root))
+                listEditor.Text = UserListDefaults[index];
+            else listEditor.Text = "";
             listEditor.Modified = false;
         }
 
         void BuildTools(Panel panel)
         {
-            LabelAt(panel, "Проверка доступности", 0, 0, 416, 28, 12, white, true);
-            LabelAt(panel, "HTTPS-проверка адресов из targets.txt", 0, 30, 416, 26, 9, muted);
-            var current = ButtonAt(panel, "Проверить текущую", 0, 65, 202, 38, null);
-            current.Click += async (s, e) => await Run(() => TestStrategies(false));
-            var all = ButtonAt(panel, "Проверить все", 214, 65, 202, 38, null);
-            all.Click += async (s, e) => await Run(() => TestStrategies(true));
-            ButtonAt(panel, "Остановить проверку", 0, 113, 202, 37, () => { if (tests != null) tests.Cancel(); });
-            ButtonAt(panel, "Результаты", 214, 113, 202, 37, ShowResults);
-            LabelAt(panel, "Система", 0, 169, 416, 26, 12, white, true);
-            ButtonAt(panel, "Отчёт и журнал", 0, 205, 202, 39, ShowDiagnostics);
-            ButtonAt(panel, "Сброс сети Windows", 214, 205, 202, 39, ResetNetwork);
+            MonoLabel(panel, "ПРОВЕРКА ДОСТУПНОСТИ", 0, 0, 432, 20, Tone.Muted);
+            diagnosticHint = LabelAt(panel, "", 0, 24, 432, 32, UiMetrics.BodySize, muted);
+            testCurrent = ButtonAt(panel, "Проверить текущую", 0, 64, 212, UiMetrics.ActionHeight, null);
+            SetPrimary(testCurrent, true);
+            testCurrent.Click += async (s, e) => await Run(() => TestStrategies(false));
+            testAll = ButtonAt(panel, "Проверить все", 220, 64, 212, UiMetrics.ActionHeight, null);
+            testAll.Click += async (s, e) =>
+            {
+                if (adminAtLaunch) await Run(() => TestStrategies(true));
+                else
+                {
+                    SwitchPage(0, admin);
+                    Notice("Для проверки всех стратегий нужны права администратора.");
+                }
+            };
+            cancelTest = ButtonAt(panel, "Остановить проверку", 0, 64, 432, UiMetrics.ActionHeight, () =>
+            {
+                if (tests == null) return;
+                tests.Cancel();
+                RefreshDiagnosticActions();
+            });
+            ((PanelButton)cancelTest).StopAction = true;
+            Rule(panel, 0, 124, 432, 1);
+            MonoLabel(panel, "СИСТЕМА", 0, 136, 432, 20, Tone.Muted);
+            ButtonAt(panel, "Отчёт и журнал", 0, 168, 212, UiMetrics.ActionHeight, ShowDiagnostics);
+            resetNetwork = ButtonAt(panel, "Сброс сети Windows", 220, 168, 212, UiMetrics.ActionHeight, ResetNetwork);
+            ((PanelButton)resetNetwork).Danger = true;
+        }
+
+        void RefreshDiagnosticActions()
+        {
+            testCurrent.Enabled = engine.Ready && !busy;
+            testAll.Enabled = mountedVersion != null && !busy;
+            testCurrent.Visible = tests == null;
+            testAll.Visible = tests == null;
+            cancelTest.Enabled = tests != null && !tests.IsCancellationRequested;
+            cancelTest.Visible = tests != null;
+            cancelTest.Text = tests != null && tests.IsCancellationRequested ? "Останавливаю проверку…" : "Остановить проверку";
+            cancelTest.AccessibleName = cancelTest.Text;
+            resetNetwork.Enabled = !busy && !engine.Running;
+            diagnosticHint.Text = tests != null ? "Идёт проверка HTTPS…" :
+                mountedVersion == null ? "Установите zapret в настройках." :
+                engine.Ready ? "Проверяются HTTPS-адреса из targets.txt." : "Включите zapret для проверки текущей стратегии.";
         }
 
         static async Task<bool> Probe(Uri uri, CancellationToken token)
@@ -334,23 +516,27 @@ namespace ZapretTrayManager
 
         async Task TestStrategies(bool all)
         {
-            if (!Package.IsReady(package.Root)) throw new InvalidOperationException("Сначала установите Zapret 2.");
+            if (!Package.IsReady(package.Root)) throw new InvalidOperationException("Сначала установите zapret 2.");
             if (all && !adminAtLaunch) throw new InvalidOperationException("Для проверки всех стратегий перезапустите менеджер от администратора.");
-            if (!all && !engine.Ready) throw new InvalidOperationException("Сначала включите Zapret на главной вкладке.");
-            var urls = File.ReadLines(Utility("targets.txt"))
+            if (!all && !engine.Ready) throw new InvalidOperationException("Сначала включите zapret на главной вкладке.");
+            var domains = File.ReadLines(Utility("targets.txt"))
                 .Select(line => Regex.Match(line, @"^\s*\w+\s*=\s*""(https?://[^""]+)"""))
-                .Where(match => match.Success).Select(match => new Uri(match.Groups[1].Value)).Distinct().ToArray();
-            if (urls.Length == 0) throw new InvalidDataException("В targets.txt нет HTTP-адресов.");
+                .Where(match => match.Success).Select(match => new Uri(match.Groups[1].Value))
+                .Distinct().GroupBy(uri => uri.IdnHost, StringComparer.OrdinalIgnoreCase).ToArray();
+            if (domains.Length == 0) throw new InvalidDataException("В targets.txt нет HTTP-адресов.");
             bool wasRunning = engine.Running;
-            var scores = new List<string>();
+            bool scoresChanged = false;
             using (tests = new CancellationTokenSource())
             {
+                RefreshDiagnosticActions();
                 var token = tests.Token;
                 try
                 {
                     foreach (var strategy in all ? package.Strategies() : new[] { settings.selected })
                     {
                         token.ThrowIfCancellationRequested();
+                        testingStrategy = strategy;
+                        RefreshStrategyScore();
                         if (all)
                         {
                             engine.Stop();
@@ -360,43 +546,79 @@ namespace ZapretTrayManager
                         Notice("Проверяю " + Path.GetFileNameWithoutExtension(strategy) + "…");
                         if (!engine.Ready)
                         {
-                            scores.Add(strategy + " — ошибка запуска");
+                            strategyScores[strategy] = "ошибка запуска";
+                            scoresChanged = true;
                             continue;
                         }
-                        var results = await Task.WhenAll(urls.Select(uri => Probe(uri, token)));
+                        var results = await Task.WhenAll(domains.Select(async domain =>
+                            (await Task.WhenAll(domain.Select(uri => Probe(uri, token)))).Any(result => result)));
                         token.ThrowIfCancellationRequested();
-                        scores.Add(strategy + " — " + results.Count(result => result) + " из " + urls.Length);
+                        strategyScores[strategy] = results.Count(result => result) + " из " + domains.Length;
+                        scoresChanged = true;
                     }
-                    Notice("Проверка завершена. Итоги доступны в «Результатах».");
+                    Notice("Проверка завершена. Итоги показаны рядом со стратегией.");
+                    if (!exitRequested) SwitchPage(0, strategies);
                 }
                 catch (OperationCanceledException) { Notice("Проверка остановлена."); }
                 finally
                 {
                     tests = null;
+                    testingStrategy = null;
                     if (all)
                     {
                         engine.Stop();
-                        if (wasRunning) engine.Start(settings.selected, settings);
+                        if (wasRunning && !exitRequested) engine.Start(settings.selected, settings);
                     }
-                    if (scores.Count > 0)
-                        Package.WriteText(Path.Combine(package.State, "strategy-results.txt"), String.Join("\r\n", scores));
+                    if (scoresChanged)
+                        Package.WriteText(Path.Combine(package.State, "strategy-results.txt"),
+                            String.Join("\r\n", strategyScores.Select(score => score.Key + " — " + score.Value)));
+                    strategies.Invalidate();
                 }
             }
         }
 
-        void ShowResults()
+        void LoadStrategyScores()
         {
+            strategyScores.Clear();
             var path = Path.Combine(package.State, "strategy-results.txt");
-            ShowText("Результаты проверки", File.Exists(path) ? File.ReadAllText(path) : "Пока нет результатов.");
+            if (!File.Exists(path)) return;
+            try
+            {
+                foreach (var line in File.ReadLines(path))
+                {
+                    var fields = line.Split(new[] { " — " }, 2, StringSplitOptions.None);
+                    if (fields.Length == 2 && Regex.IsMatch(fields[1], @"\A(?:\d+ из \d+|ошибка запуска)\z"))
+                        strategyScores[fields[0]] = fields[1];
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        string StrategyScore(string name, bool compact)
+        {
+            string value;
+            if (name == null || !strategyScores.TryGetValue(name, out value)) return compact ? "—" : "Стратегия ещё не проверена";
+            if (value == "ошибка запуска") return compact ? "Сбой" : "Проверка: не удалось запустить стратегию";
+            return compact ? value.Replace(" из ", " / ") : "Проверку прошли " + value + " доменов";
+        }
+
+        void RefreshStrategyScore()
+        {
+            var selected = strategies.SelectedItem as string;
+            strategyResult.Text = selected == null ? (Equals(updateStatus.Tag, Tone.Warning) ?
+                "Загрузка не удалась. Повторите в настройках." : "Пакет Flowseal ещё не установлен.") : selected == testingStrategy ?
+                "Проверяю домены…" : StrategyScore(selected, false);
+            strategies.AccessibleDescription = strategyResult.Text;
         }
 
         void ShowDiagnostics()
         {
             var report = new StringBuilder();
-            report.AppendLine("Zapret Tray Manager 2");
+            report.AppendLine(ProductIdentity.Name);
             report.AppendLine("Папка: " + package.Root);
             report.AppendLine("Релиз Flowseal: " + (Package.ReadVersion(package.Root) == null ? "—" : Package.ReadVersion(package.Root).ToString()));
-            report.AppendLine("Файлы Zapret 2: " + (Package.IsReady(package.Root) ? "На месте" : "Требуется установка"));
+            report.AppendLine("Файлы zapret 2: " + (Package.IsReady(package.Root) ? "На месте" : "Требуется установка"));
             report.AppendLine("Права администратора: " + (adminAtLaunch ? "Да" : "Нет"));
             report.AppendLine("Стратегия: " + settings.selected);
             report.AppendLine("Движок менеджера: " + (engine.Ready ? "Запущен" : "Выключен"));
@@ -427,14 +649,14 @@ namespace ZapretTrayManager
                 var close = ButtonAt(dialog, "Закрыть", 202, 288, 180, 34, () => dialog.Close());
                 close.DialogResult = DialogResult.Cancel;
                 dialog.CancelButton = close;
-                dialog.ShowDialog(this);
+                ShowPanelDialog(dialog);
             }
         }
 
         void ResetNetwork()
         {
             if (busy || engine.Running || Engine.OtherEngineRunning())
-                throw new InvalidOperationException("Остановите Zapret и дождитесь завершения операций.");
+                throw new InvalidOperationException("Остановите zapret и дождитесь завершения операций.");
             if (!adminAtLaunch) throw new InvalidOperationException("Для сброса сети перезапустите менеджер от администратора.");
             if (MessageBox.Show(this, "Сбросить Winsock и кэш DNS? Для применения изменений может потребоваться перезагрузка.",
                 Caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
