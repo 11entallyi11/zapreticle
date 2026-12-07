@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -64,7 +65,8 @@ namespace ZapretTrayManager
         int trayRetries;
         Version mountedVersion;
         bool localEngine;
-        SignalReadout signal;
+        Label contextLabel;
+        string pendingLaunchNotice;
 
         [System.Runtime.InteropServices.DllImport("user32", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
         static extern IntPtr FindWindow(string className, string title);
@@ -87,7 +89,8 @@ namespace ZapretTrayManager
         {
             package = new Package(AppDomain.CurrentDomain.BaseDirectory);
             package.Recover();
-            settings = Settings.Load(package.State) ?? new Settings();
+            bool recoveredSettings;
+            settings = Settings.LoadForStartup(package.State, out recoveredSettings);
             MigrateStartupCommand();
             palette = UiPalette.FromName(settings.theme);
             engine = new Engine(package);
@@ -102,6 +105,7 @@ namespace ZapretTrayManager
             BackColor = background;
             ForeColor = white;
             FormBorderStyle = FormBorderStyle.None;
+            DoubleBuffered = true;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(UiMetrics.WindowWidth, UiMetrics.WindowHeight);
@@ -119,12 +123,20 @@ namespace ZapretTrayManager
             {
                 if (allowClose || e.CloseReason == CloseReason.WindowsShutDown) return;
                 e.Cancel = true;
-                if (!exitRequested) BeginInvoke(new Action(() => Quit()));
+                if (!exitRequested && e.CloseReason == CloseReason.UserClosing)
+                    BeginInvoke(new Action(CloseFromWindow));
+                else if (!exitRequested) BeginInvoke(new Action(Quit));
+            };
+            VisibleChanged += (s, e) =>
+            {
+                if (!Visible) { FinishIntro(); FinishPageReveal(); }
+                UpdateReticleMotion();
             };
             Resize += (s, e) => { if (WindowState == FormWindowState.Minimized) Hide(); };
 
             Build();
             ApplyPalette();
+            if (recoveredSettings) Notice("Повреждённые настройки сохранены отдельно. Используются настройки по умолчанию.", true);
             FillStrategies();
             timer = new System.Windows.Forms.Timer { Interval = 500 };
             timer.Tick += (s, e) => RefreshStatus();
@@ -135,6 +147,7 @@ namespace ZapretTrayManager
             Shown += async (s, e) =>
             {
                 if (suppressActivate) Hide();
+                else PlayIntro();
                 if (autoEnablePending && Package.IsReady(package.Root))
                     await Run(TryAutoEnable);
                 await CheckRelease(false);
@@ -147,20 +160,22 @@ namespace ZapretTrayManager
 
         void BuildHome(Panel panel)
         {
-            powerState = LabelAt(panel, "", 0, 0, 258, 46, UiMetrics.ReadoutSize, white, true);
+            powerState = FlushText(panel, "", 0, 0, 258, 46, UiMetrics.ReadoutSize, Tone.Text);
             powerState.Font = new Font(UiMetrics.DisplayFont, UiMetrics.ReadoutSize, FontStyle.Bold);
-            LabelAt(panel, "Flowseal", 0, 49, 90, 24, UiMetrics.CaptionSize, muted);
-            version = MonoLabel(panel, "", 98, 49, 158, 24, Tone.Text);
+            FlushText(panel, "Flowseal", 0, 49, 90, 24, UiMetrics.CaptionSize, Tone.Muted);
+            version = MonoLabel(panel, "", 96, 49, 190, 24, Tone.Text);
             version.TextAlign = ContentAlignment.MiddleRight;
-            Rule(panel, 0, 74, 256, 1);
-            LabelAt(panel, "Права", 0, 77, 90, 24, UiMetrics.CaptionSize, muted);
-            var rights = LabelAt(panel, adminAtLaunch ? "Администратор" : "Пользователь", 98, 77, 158, 24,
+            Rule(panel, 0, 74, UiMetrics.ContentWidth, 1);
+            FlushText(panel, "Права", 0, 77, 90, 24, UiMetrics.CaptionSize, Tone.Muted);
+            var rights = LabelAt(panel, adminAtLaunch ? "Администратор" : "Пользователь", 96, 77, 190, 24,
                 UiMetrics.CaptionSize, white);
             rights.TextAlign = ContentAlignment.MiddleRight;
-            signal = new SignalReadout(() => palette) { Bounds = new Rectangle(276, 0, 156, 160) };
-            signal.Font = new Font(UiMetrics.DataFont, 9);
-            panel.Controls.Add(signal);
-            power = ButtonAt(panel, "Включить zapret", 276, 176, 156, UiMetrics.ActionHeight, null);
+            Rule(panel, 0, 105, UiMetrics.ContentWidth, 1);
+            contextLabel = FlushText(panel, "", 0, 109, 178, 23, UiMetrics.CaptionSize, Tone.Muted);
+            strategyResult = FlushText(panel, "", 184, 109, 102, 23, UiMetrics.CaptionSize, Tone.Muted);
+            strategyResult.Name = "strategy-result";
+            strategyResult.TextAlign = ContentAlignment.MiddleRight;
+            power = ButtonAt(panel, "Включить zapret", 0, 178, UiMetrics.ContentWidth, UiMetrics.ActionHeight, null);
             ((PanelButton)power).IconName = "power";
             power.Click += async (s, e) =>
             {
@@ -169,8 +184,7 @@ namespace ZapretTrayManager
             };
             SetPrimary(power, true);
 
-            MonoLabel(panel, "СТРАТЕГИЯ", 0, 150, 256, 20, Tone.Muted);
-            var strategyPicker = ComboAt(panel, "Стратегия", 0, 176, 256);
+            var strategyPicker = ComboAt(panel, "Стратегия", 0, 134, UiMetrics.ContentWidth);
             strategies = strategyPicker;
             strategyPicker.Detail = item => StrategyScore((string)item, true);
             strategies.TabIndex = 0;
@@ -178,31 +192,51 @@ namespace ZapretTrayManager
             strategies.SelectedIndexChanged += async (s, e) =>
             {
                 if (binding || strategies.SelectedItem == null) return;
-                await Run(() =>
+                await Run(() => ChangeStrategy((string)strategies.SelectedItem));
+            };
+            homeHint = LabelAt(panel, "", 0, 223, UiMetrics.ContentWidth, 36, UiMetrics.CaptionSize, muted);
+            goToUpdates = ButtonAt(panel, "", 0, 222, UiMetrics.ContentWidth, UiMetrics.ActionHeight, () => SwitchPage(2, update));
+            admin = ButtonAt(panel, "Запуск от администратора", 0, 222, UiMetrics.ContentWidth, UiMetrics.ActionHeight, () => Elevate(false));
+            admin.Visible = !adminAtLaunch;
+        }
+
+        Task ChangeStrategy(string selected)
+        {
+            string previous = settings.selected;
+            if (String.Equals(previous, selected, StringComparison.OrdinalIgnoreCase)) return Task.FromResult(0);
+            bool restart = engine.Running;
+            try
+            {
+                if (restart)
                 {
-                    var selected = (string)strategies.SelectedItem;
-                    if (engine.Running)
+                    engine.Stop();
+                    LaunchStrategy(selected);
+                }
+                settings.selected = selected;
+                settings.Save(package.State);
+                RefreshStrategyScore();
+            }
+            catch (Exception error)
+            {
+                settings.selected = previous;
+                binding = true;
+                try { strategies.SelectedItem = previous; }
+                finally { binding = false; }
+                if (restart)
+                {
+                    try
                     {
                         engine.Stop();
-                        try { engine.Start(selected, settings); }
-                        catch
-                        {
-                            FillStrategies();
-                            engine.Start(settings.selected, settings);
-                            throw;
-                        }
+                        LaunchStrategy(previous);
                     }
-                    settings.selected = selected;
-                    settings.Save(package.State);
-                    RefreshStrategyScore();
-                    return Task.FromResult(0);
-                });
-            };
-            strategyResult = LabelAt(panel, "", 0, 215, 260, 24, UiMetrics.CaptionSize, muted);
-            homeHint = LabelAt(panel, "", 0, 240, 260, 36, UiMetrics.CaptionSize, muted);
-            goToUpdates = ButtonAt(panel, "", 0, 242, 210, UiMetrics.ActionHeight, () => SwitchPage(2, update));
-            admin = ButtonAt(panel, "Запуск от администратора", 216, 242, 216, UiMetrics.ActionHeight, () => Elevate(false));
-            admin.Visible = !adminAtLaunch;
+                    catch (Exception recovery)
+                    {
+                        throw new IOException(error.Message + "\r\nПрежняя стратегия не запустилась: " + recovery.Message, error);
+                    }
+                }
+                throw;
+            }
+            return Task.FromResult(0);
         }
 
         void FillStrategies()
@@ -210,17 +244,27 @@ namespace ZapretTrayManager
             LoadStrategyScores();
             var list = package.Strategies();
             mountedVersion = list.Length == 0 ? null : Package.ReadVersion(package.Root);
-            binding = true;
-            strategies.Items.Clear();
-            strategies.Items.AddRange(list);
-            if (list.Length != 0)
-            {
-                settings.selected = list.FirstOrDefault(name => String.Equals(name, settings.selected,
-                    StringComparison.OrdinalIgnoreCase)) ?? list[0];
-                strategies.SelectedItem = settings.selected;
-            }
-            binding = false;
+            RankStrategies(list);
             RefreshStatus();
+        }
+
+        void RankStrategies(string[] list)
+        {
+            string selection = settings.selected;
+            binding = true;
+            strategies.BeginUpdate();
+            try
+            {
+                strategies.Items.Clear();
+                strategies.Items.AddRange(SortStrategies(list, strategyScores));
+                if (list.Length != 0)
+                {
+                    settings.selected = list.FirstOrDefault(name => String.Equals(name, selection,
+                        StringComparison.OrdinalIgnoreCase)) ?? list[0];
+                    strategies.SelectedItem = settings.selected;
+                }
+            }
+            finally { strategies.EndUpdate(); binding = false; }
         }
 
         void RefreshStatus()
@@ -228,7 +272,13 @@ namespace ZapretTrayManager
             if (engine.StartFailed)
             {
                 engine.Stop();
+                pendingLaunchNotice = null;
                 Notice("winws2 завершился. Подробности в диагностике.", true);
+            }
+            if (pendingLaunchNotice != null && engine.Ready)
+            {
+                pendingLaunchNotice = null;
+                Notice("Стратегия запущена.");
             }
             bool mounted = strategies.Items.Count > 0;
             localEngine = !engine.Running && engine.HasInstallationEngine();
@@ -251,7 +301,7 @@ namespace ZapretTrayManager
             bool hasUpdate = mounted && available != null;
             goToUpdates.Text = hasUpdate ? "Доступно обновление " + available.Version : "";
             goToUpdates.AccessibleName = goToUpdates.Text;
-            goToUpdates.Visible = hasUpdate;
+            goToUpdates.Visible = hasUpdate && adminAtLaunch;
             homeHint.Visible = !hasUpdate && adminAtLaunch;
             homeHint.Text = !mounted ? (Equals(updateStatus.Tag, Tone.Warning) ?
                 "Не удалось скачать пакет. Повторите в настройках." : "Flowseal 2.0.0 устанавливается в настройках.") :
@@ -260,9 +310,7 @@ namespace ZapretTrayManager
                 engine.Ready ? "Изменение стратегии перезапустит движок." : "";
             RefreshDiagnosticActions();
             RefreshStrategyScore();
-            string record;
-            strategyScores.TryGetValue(settings.selected ?? "", out record);
-            signal.UpdateState(record, testingStrategy != null, indicatorReady, settings.terminal_effects && SystemInformation.IsMenuAnimationEnabled);
+            UpdateHomeContext();
             if (++trayRetries == 4 && !Visible)
             {
                 tray.Visible = false;
@@ -270,12 +318,29 @@ namespace ZapretTrayManager
             }
         }
 
+        void UpdateHomeContext()
+        {
+            contextLabel.Text = testingStrategy == null ? "СТРАТЕГИЯ" :
+                "ПРОВЕРКА " + (testTotal > 1 ? testPosition + "/" + testTotal + " · " : "· ") +
+                Path.GetFileNameWithoutExtension(testingStrategy);
+        }
+
         void Notice(string message, bool error = false)
         {
+            if (message.EndsWith(".", StringComparison.Ordinal) && !message.EndsWith("..", StringComparison.Ordinal))
+                message = message.Substring(0, message.Length - 1);
             status.Text = message;
             status.AccessibleDescription = message;
+            toolTips.SetToolTip(status, message);
             status.Tag = error ? Tone.Warning : Tone.Muted;
             status.ForeColor = error ? warning : muted;
+        }
+
+        void LaunchStrategy(string strategy)
+        {
+            engine.Start(strategy, settings);
+            pendingLaunchNotice = strategy;
+            Notice("Запуск стратегии " + Path.GetFileNameWithoutExtension(strategy) + ".");
         }
 
         void Guard(Action action)
@@ -287,16 +352,19 @@ namespace ZapretTrayManager
         void Report(Exception ex)
         {
             Notice(ex.Message, true);
-            if (Visible) MessageBox.Show(this, ex.Message, Caption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (Visible) ShowPanelMessage(ex.Message, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             else tray.ShowBalloonTip(4500, Caption, ex.Message, ToolTipIcon.Warning);
         }
 
         async Task Run(Func<Task> action, bool updateOperation = false)
         {
-            if (busy || exitRequested) return;
+            if (busy || exitRequested || modalDepth > 0) return;
             busy = true;
-            RefreshStatus();
-            try { await action(); }
+            try
+            {
+                RefreshStatus();
+                await action();
+            }
             catch (Exception ex)
             {
                 if (exitRequested) return;
@@ -321,6 +389,7 @@ namespace ZapretTrayManager
             if (engine.Running || localEngine)
             {
                 engine.StopInstallation();
+                pendingLaunchNotice = null;
                 Notice("zapret выключен.");
                 if (available != null && !Engine.OtherEngineRunning())
                 {
@@ -329,11 +398,7 @@ namespace ZapretTrayManager
                 }
             }
             else if (!adminAtLaunch) Elevate(true);
-            else
-            {
-                engine.Start(settings.selected, settings);
-                Notice("Запуск стратегии " + Path.GetFileNameWithoutExtension(settings.selected) + ".");
-            }
+            else LaunchStrategy(settings.selected);
         }
 
         Task TryAutoEnable()
@@ -363,11 +428,11 @@ namespace ZapretTrayManager
 
         async Task CheckRelease(bool manual)
         {
-            if (busy || checkingRelease || exitRequested) return;
+            if (busy || checkingRelease || exitRequested || modalDepth > 0) return;
             checkingRelease = true;
-            RefreshStatus();
             try
             {
+                RefreshStatus();
                 var installed = Package.ReadVersion(package.Root);
                 bool initial = !Package.IsReady(package.Root);
                 if (initial && installed != null && installed > Package.Baseline)
@@ -382,7 +447,7 @@ namespace ZapretTrayManager
                     return;
                 }
                 SetUpdateStatus("Доступно обновление " + release.Version);
-                if (initial || (!manual && !busy && !engine.Running && !Engine.OtherEngineRunning()))
+                if (modalDepth == 0 && (initial || (!manual && !busy && !engine.Running && !Engine.OtherEngineRunning())))
                     await Run(() => Install(release), true);
             }
             catch (Exception ex) { if (!exitRequested && !IsDisposed) ReleaseError(ex); }
@@ -399,6 +464,7 @@ namespace ZapretTrayManager
         {
             updateStatus.Text = message;
             updateStatus.AccessibleDescription = message;
+            toolTips.SetToolTip(updateStatus, message);
             updateStatus.Tag = error ? Tone.Warning : Tone.Muted;
             updateStatus.ForeColor = error ? warning : muted;
         }
@@ -438,6 +504,7 @@ namespace ZapretTrayManager
             if (exitRequested) return;
             suppressActivate = false;
             Show();
+            PlayIntro();
             WindowState = FormWindowState.Normal;
             Activate();
             NativeBringToFront(Handle);
@@ -445,6 +512,13 @@ namespace ZapretTrayManager
 
         [System.Runtime.InteropServices.DllImport("user32", EntryPoint = "SetForegroundWindow")]
         static extern bool NativeBringToFront(IntPtr window);
+
+        void CloseFromWindow()
+        {
+            if (exitRequested) return;
+            if (settings.close_to_tray) Hide();
+            else Quit();
+        }
 
         void Quit()
         {
@@ -486,6 +560,11 @@ namespace ZapretTrayManager
             if (disposing)
             {
                 if (timer != null) timer.Dispose();
+                FinishIntro();
+                FinishPageReveal();
+                if (reticleTimer != null) reticleTimer.Dispose();
+                if (backdropBitmap != null) backdropBitmap.Dispose();
+                toolTips.Dispose();
                 if (updateTimer != null) updateTimer.Dispose();
                 if (tray != null) { tray.Visible = false; tray.Dispose(); }
                 if (engine != null) engine.Dispose();

@@ -3,9 +3,9 @@ using System.Reflection;
 [assembly: AssemblyTitle(ZapretTrayManager.ProductIdentity.Name)]
 [assembly: AssemblyProduct(ZapretTrayManager.ProductIdentity.Name)]
 [assembly: AssemblyDescription("Portable Windows manager for Flowseal zapret 2")]
-[assembly: AssemblyVersion("2.5.0.0")]
-[assembly: AssemblyFileVersion("2.5.0.0")]
-[assembly: AssemblyInformationalVersion("2.5.0")]
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyInformationalVersion("2.0.0")]
 
 namespace ZapretTrayManager
 {

@@ -19,12 +19,13 @@ namespace ZapretTrayManager
 {
     public sealed class Settings
     {
-        public Settings() { terminal_effects = true; }
+        public Settings() { terminal_effects = true; close_to_tray = true; }
         public string selected { get; set; }
         public bool auto_start { get; set; }
         public bool auto_enable { get; set; }
         public string theme { get; set; }
         public bool terminal_effects { get; set; }
+        public bool close_to_tray { get; set; }
         public string[] vpn_exclude { get; set; }
 
         internal static Settings Load(string state)
@@ -32,6 +33,18 @@ namespace ZapretTrayManager
             string path = Path.Combine(state, "settings.json");
             return File.Exists(path) ? new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(path)) :
                 new Settings { selected = "general.bat" };
+        }
+
+        internal static Settings LoadForStartup(string state, out bool recovered)
+        {
+            recovered = false;
+            try { return Load(state) ?? new Settings { selected = "general.bat" }; }
+            catch (ArgumentException) { }
+            catch (InvalidOperationException) { }
+            string path = Path.Combine(state, "settings.json");
+            File.Move(path, Path.Combine(state, "settings.corrupt-" + Guid.NewGuid().ToString("N") + ".json"));
+            recovered = true;
+            return new Settings { selected = "general.bat" };
         }
 
         internal void Save(string state)

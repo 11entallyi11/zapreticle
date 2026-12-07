@@ -47,8 +47,10 @@ if ($FlowsealArchive) {
         Move-Item -LiteralPath (Join-Path $staging 'zapret-discord-youtube-2.0.0') -Destination (Join-Path $portable 'zapret')
         Copy-Item -LiteralPath $outputPath -Destination (Join-Path $portable 'zapreticle.exe')
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination $portable
-        Copy-Item -LiteralPath (Join-Path $source 'fonts/LICENSE.txt') -Destination (Join-Path $portable 'Syncopate-LICENSE.txt')
-        Copy-Item -LiteralPath (Join-Path $source 'icons/LICENSE.txt') -Destination (Join-Path $portable 'Phosphor-LICENSE.txt')
+        $licenses = Join-Path $portable 'zapret/.tray-manager/licenses'
+        New-Item -ItemType Directory -Path $licenses | Out-Null
+        Copy-Item -LiteralPath (Join-Path $source 'fonts/LICENSE.txt') -Destination (Join-Path $licenses 'Syncopate-LICENSE.txt')
+        Copy-Item -LiteralPath (Join-Path $source 'icons/LICENSE.txt') -Destination (Join-Path $licenses 'Phosphor-LICENSE.txt')
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $stagedZip = Join-Path $staging "$packageName-portable.zip"
         [IO.Compression.ZipFile]::CreateFromDirectory($portable, $stagedZip, [IO.Compression.CompressionLevel]::Optimal, $true)

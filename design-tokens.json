@@ -17,9 +17,9 @@
   },
   "typography": {
     "font": {"brand": "Syncopate", "display": "Bahnschrift", "body": "Segoe UI", "data": "Consolas"},
-    "sizePt": {"brand": 19, "readout": 24, "dialogTitle": 16, "body": 10, "caption": 9}
+    "sizePt": {"brand": 16, "readout": 24, "dialogTitle": 16, "body": 10, "caption": 9}
   },
-  "layout": {"width": 464, "height": 435, "dpi": 96, "margin": 16, "contentWidth": 432, "contentTop": 100, "contentHeight": 284, "actionHeight": 36, "gap": 8},
+  "layout": {"width": 310, "height": 435, "dpi": 96, "margin": 12, "contentWidth": 286, "contentTop": 98, "contentHeight": 286, "actionHeight": 36, "gap": 8},
   "stopAction": {"light": {"fill": "#9E3D24", "text": "#FFF8F4"}, "dark": {"fill": "#F5A27C", "text": "#231614"}},
-  "effect": {"radius": 0, "shadow": 0, "blur": 0, "transitionMs": 0}
+  "effect": {"radius": 0, "introMs": 1450, "transitionMs": 155, "hoverMs": 145, "modalOpacity": 0.9, "reticleSegments": 12, "reticleStepMs": 240}
 }

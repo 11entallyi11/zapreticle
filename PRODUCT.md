@@ -12,11 +12,11 @@ The user selects a Flowseal strategy, starts or stops its engine, and checks how
 
 ## Capabilities and Constraints
 
-- The window is 464 × 435 at 96 DPI, with light and dark palettes and a tray menu.
+- The window is 310 × 435 at 96 DPI, with light and dark palettes and a tray menu.
 - Operational state and check results come from the engine and the last completed check.
 - Motion is optional and localized. The basic workflow remains available with motion disabled.
 - The application and its private repository use the name zapreticle. The window wordmark reads zapret.icle.
 
 ## Brand Commitments
 
-The supplied white instrument UI, radial marks and monochrome terminal studies define the new direction. The 111.studio link is retained.
+The supplied white instrument UI and monochrome terminal studies define the visual direction. The 111.studio link is retained.

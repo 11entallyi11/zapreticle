@@ -93,8 +93,7 @@ namespace ZapretTrayManager
                 try
                 {
                     using (var response = request.GetResponse())
-                    using (var reader = new StreamReader(response.GetResponseStream()))
-                        return ParseRelease(reader.ReadToEnd());
+                        return ParseRelease(ReadMetadata(response.GetResponseStream()));
                 }
                 catch (WebException error)
                 {
@@ -143,13 +142,30 @@ namespace ZapretTrayManager
             string assetPath = RepoPath + "/releases/download/" + tag + "/" + name;
             string page;
             using (var response = Request(Repository + "/releases/expanded_assets/" + tag).GetResponse())
-            using (var reader = new StreamReader(response.GetResponseStream())) page = reader.ReadToEnd();
+                page = ReadMetadata(response.GetResponseStream());
             var section = Regex.Matches(page, @"<li\b[^>]*>.*?</li>", RegexOptions.Singleline | RegexOptions.IgnoreCase)
                 .Cast<Match>().SingleOrDefault(item =>
                     item.Value.IndexOf("href=\"" + assetPath + "\"", StringComparison.OrdinalIgnoreCase) >= 0);
             var digest = section == null ? Match.Empty : Regex.Match(section.Value, @"\bsha256:([0-9a-f]{64})\b", RegexOptions.IgnoreCase);
             if (!digest.Success) throw new InvalidDataException("На странице ZIP отсутствует контрольная сумма SHA-256.");
             return new Release { Version = version, Url = "https://github.com" + assetPath, Digest = digest.Groups[1].Value };
+        }
+
+        static string ReadMetadata(Stream stream)
+        {
+            const int limit = 2 * 1024 * 1024;
+            var result = new StringBuilder();
+            var buffer = new char[4096];
+            using (var reader = new StreamReader(stream))
+            {
+                int count;
+                while ((count = reader.Read(buffer, 0, buffer.Length)) != 0)
+                {
+                    if (result.Length + count > limit) throw new InvalidDataException("Слишком большой ответ GitHub.");
+                    result.Append(buffer, 0, count);
+                }
+            }
+            return result.ToString();
         }
 
         internal static Release ParseRelease(string json)
@@ -254,6 +270,7 @@ namespace ZapretTrayManager
             foreach (var relative in new[] {
                 ".tray-manager/settings.json", ".tray-manager/test-results.json", ".tray-manager/strategy-results.txt",
                 ".tray-manager/diagnostics.txt", ".tray-manager/lifecycle.log", ".tray-manager/last-winws-error.txt",
+                ".tray-manager/licenses/Syncopate-LICENSE.txt", ".tray-manager/licenses/Phosphor-LICENSE.txt",
                 "lists/list-general-user.txt", "lists/list-exclude-user.txt", "lists/ipset-exclude-user.txt",
                 "utils/game_filter.enabled", "utils/youtube_ws.enabled" })
                 CopyLocalFile(Path.Combine(Root, relative), Path.Combine(payload, relative));
