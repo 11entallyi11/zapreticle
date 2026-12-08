@@ -161,14 +161,15 @@ namespace ZapretTrayManager
                 var sections = new[] { "Главная", "Профили", "Настройки", "Диагностика" };
                 CheckBounds(window, window.ClientRectangle);
                 var studio = window.Controls.OfType<LinkLabel>().Single();
-                Check(studio.Text == "111.studio" && Equals(studio.Links[0].LinkData, "https://t.me/prodbyill") && studio.TabStop,
+                Check(studio.Text == "111.studio" && Equals(studio.Links[0].LinkData, UiPalette.StudioUrl) && studio.TabStop,
                     "Studio link does not have the requested text, keyboard access, and URL.");
                 var settings = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "zapret", ".tray-manager");
                 foreach (var theme in new[] { "light", "dark" })
                 {
                     window.Controls.OfType<Button>().Single(item => item.Text == "Настройки").PerformClick();
                     var themePage = window.Controls["page-2"];
-                    Check(themePage.Controls.OfType<Button>().Single(item => item.Text == "Проверить обновления").Left == 0,
+                    Check(themePage.Controls.OfType<Button>().Single(item => item.Text == "Проверить обновления Flowseal").Left == 0 &&
+                        themePage.Controls.OfType<Button>().Any(item => item.Text == "Проверить обновление программы"),
                         "Update action is not on the left grid edge.");
                     var themeButton = themePage.Controls.OfType<PanelButton>()
                         .Single(item => item.Text == (theme == "light" ? "Светлая" : "Тёмная"));
@@ -484,7 +485,7 @@ namespace ZapretTrayManager
                 var control = window.Controls["page-0"];
                 var preferences = window.Controls["page-2"];
                 var power = control.Controls.OfType<PanelButton>().Single(item => item.Text == "Включить zapret");
-                var update = preferences.Controls.OfType<PanelButton>().Single(item => item.Text == "Проверить обновления");
+                var update = preferences.Controls.OfType<PanelButton>().Single(item => item.Text == "Проверить обновления Flowseal");
                 Check(power.Enabled && !update.Enabled && preferences.Controls.OfType<Label>().Any(
                     item => item.Text.StartsWith("Проверяю")), "Release check blocked the power control or hid progress.");
                 Capture(window, output, "state-partial");

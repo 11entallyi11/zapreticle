@@ -20,6 +20,7 @@ namespace ZapretTrayManager
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if (SelfUpdate.HandleStartup(args)) return;
             bool elevation = args.Contains("--enable") || args.Contains("--admin");
             using (var mutex = new Mutex(false, @"Local\ZTrayManagerSingleInstance2"))
             {
@@ -58,6 +59,9 @@ namespace ZapretTrayManager
         readonly Icon appIcon;
         Label version, powerState, updateStatus, status, homeHint;
         Button power, update, admin, goToUpdates;
+        Button managerUpdate;
+        Release pendingManagerRelease;
+        string pendingManagerFile;
         ComboBox strategies;
         Release available;
         bool busy, checkingRelease, binding, allowClose, exitRequested, adminAtLaunch, suppressActivate, autoEnablePending;
@@ -295,8 +299,9 @@ namespace ZapretTrayManager
             power.Enabled = !busy;
             strategies.Enabled = mounted && !busy && !localEngine;
             update.Enabled = !busy && !checkingRelease;
+            managerUpdate.Enabled = !busy && !checkingRelease;
             admin.Enabled = !busy && !adminAtLaunch;
-            update.Text = !mounted ? "Скачать zapret 2.0.0" : available != null ? "Установить " + available.Version : "Проверить обновления";
+            update.Text = !mounted ? "Скачать zapret 2.0.0" : available != null ? "Установить Flowseal " + available.Version : "Проверить обновления Flowseal";
             update.AccessibleName = update.Text;
             bool hasUpdate = mounted && available != null;
             goToUpdates.Text = hasUpdate ? "Доступно обновление " + available.Version : "";
@@ -538,9 +543,20 @@ namespace ZapretTrayManager
 
         void FinishExit()
         {
-            try { engine.StopInstallation(); }
+            try
+            {
+                engine.StopInstallation(exiting: true);
+                if (pendingManagerFile != null) SelfUpdate.Schedule(pendingManagerFile, pendingManagerRelease);
+            }
             catch (Exception ex)
             {
+                if (pendingManagerFile != null)
+                {
+                    try { File.Delete(pendingManagerFile); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                    pendingManagerFile = null;
+                }
                 exitRequested = false;
                 // The shutdown token has already fired; recreate it before accepting a retry.
                 exitSignal.Dispose();
@@ -553,6 +569,24 @@ namespace ZapretTrayManager
             }
             allowClose = true;
             Close();
+        }
+
+        async Task UpdateManager()
+        {
+            Notice("Проверяю обновление zapret.icle…");
+            var current = Version.Parse(Application.ProductVersion);
+            var release = await SelfUpdate.Find(current, exitSignal.Token);
+            if (release == null) { Notice("Установлена актуальная версия zapret.icle"); return; }
+            if (exitRequested) return;
+            if (ShowPanelMessage("Установить zapret.icle " + release.Version +
+                "? Движок будет остановлен, менеджер перезапустится.", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question) != DialogResult.Yes || exitRequested) return;
+            Notice("Скачиваю zapret.icle " + release.Version + "…");
+            string incoming = await package.Download(release, exitSignal.Token);
+            if (exitRequested) { File.Delete(incoming); return; }
+            pendingManagerFile = incoming;
+            pendingManagerRelease = release;
+            Quit();
         }
 
         protected override void Dispose(bool disposing)

@@ -164,20 +164,20 @@ namespace ZapretTrayManager
             g.SetClip(new RectangleF(1, top, ClientSize.Width - 2, ClientSize.Height - top - 1), CombineMode.Intersect);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var ring = new RectangleF(x - radius, y - radius, radius * 2, radius * 2);
-            using (var arc = new Pen(Color.FromArgb(17, white), 2 * scale))
+            using (var arc = new Pen(Color.FromArgb(9, white), 2 * scale))
             {
                 if (motionFrame)
                 {
                     double phase = reticleClock.Elapsed.TotalMilliseconds / ReticleSegmentMs % 12;
                     int current = (int)phase;
                     double fraction = phase - current;
-                    arc.Color = Color.FromArgb((int)Math.Round(8 * (1 - fraction)), white);
+                    arc.Color = Color.FromArgb((int)Math.Round(4 * (1 - fraction)), white);
                     g.DrawArc(arc, ring, current * 30 - 100, 20);
-                    arc.Color = Color.FromArgb((int)Math.Round(8 * fraction), white);
+                    arc.Color = Color.FromArgb((int)Math.Round(4 * fraction), white);
                     g.DrawArc(arc, ring, ((current + 1) % 12) * 30 - 100, 20);
                     return;
                 }
-                using (var guide = new Pen(Color.FromArgb(15, white), scale) { DashPattern = new[] { 3f, 4f } })
+                using (var guide = new Pen(Color.FromArgb(8, white), scale) { DashPattern = new[] { 3f, 4f } })
                 {
                     g.DrawLine(guide, 0, y, ClientSize.Width, y);
                     g.DrawLine(guide, x, top, x, ClientSize.Height);

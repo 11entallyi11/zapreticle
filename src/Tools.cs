@@ -85,13 +85,13 @@ namespace ZapretTrayManager
                 settings.Save(package.State);
                 Notice("Настройка автозапуска сохранена.");
             });
-            CheckAt(panel, "Автовключение с правами админа", 107, settings.auto_enable, value =>
+            CheckAt(panel, "Автовключение с правами админа", 104, settings.auto_enable, value =>
             {
                 EnsureEditable();
                 settings.auto_enable = value;
                 settings.Save(package.State);
             });
-            CheckAt(panel, "Терминальные эффекты", 138, settings.terminal_effects, value =>
+            CheckAt(panel, "Терминальные эффекты", 132, settings.terminal_effects, value =>
             {
                 settings.terminal_effects = value;
                 try { settings.Save(package.State); }
@@ -99,14 +99,16 @@ namespace ZapretTrayManager
                 if (!value) { FinishIntro(); FinishPageReveal(); }
                 UpdateReticleMotion();
             });
-            CheckAt(panel, "При закрытии скрывать в трей", 169, settings.close_to_tray, value =>
+            CheckAt(panel, "При закрытии скрывать в трей", 160, settings.close_to_tray, value =>
             {
                 settings.close_to_tray = value;
                 try { settings.Save(package.State); }
                 catch { settings.close_to_tray = !value; throw; }
             });
-            Rule(panel, 0, 207, UiMetrics.ContentWidth, 1);
-            updateStatus = LabelAt(panel, "Обновления Flowseal", 0, 211, UiMetrics.ContentWidth, 35, UiMetrics.BodySize, muted);
+            Rule(panel, 0, 190, UiMetrics.ContentWidth, 1);
+            updateStatus = LabelAt(panel, "Обновления Flowseal", 0, 192, UiMetrics.ContentWidth, 18, UiMetrics.CaptionSize, muted);
+            managerUpdate = ButtonAt(panel, "Проверить обновление программы", 0, 211, UiMetrics.ContentWidth, UiMetrics.ActionHeight, null);
+            managerUpdate.Click += async (s, e) => await Run(UpdateManager);
             update = ButtonAt(panel, "Проверить обновления", 0, 249, UiMetrics.ContentWidth, UiMetrics.ActionHeight, null);
             update.Click += async (s, e) => await UpdateClick();
             SetPrimary(update, true);
@@ -199,7 +201,7 @@ namespace ZapretTrayManager
             bool restoring = false;
             var check = new PanelCheckBox(() => palette) { Text = text, AccessibleName = text, Checked = initial,
                 ForeColor = white, BackColor = surface,
-                Bounds = new Rectangle(0, y, UiMetrics.ContentWidth, 30), Font = new Font(UiMetrics.BodyFont, UiMetrics.BodySize) };
+                Bounds = new Rectangle(0, y, UiMetrics.ContentWidth, 27), Font = new Font(UiMetrics.BodyFont, UiMetrics.BodySize) };
             check.CheckedChanged += (s, e) =>
             {
                 if (restoring) return;

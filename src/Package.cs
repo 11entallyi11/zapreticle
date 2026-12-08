@@ -67,7 +67,7 @@ namespace ZapretTrayManager
                 .OrderBy(name => name.Length).ThenBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
         }
 
-        static HttpWebRequest Request(string url)
+        internal static HttpWebRequest Request(string url)
         {
             var request = (HttpWebRequest)WebRequest.Create(url);
             request.UserAgent = "ZapretTrayManager/2.0";
@@ -151,7 +151,7 @@ namespace ZapretTrayManager
             return new Release { Version = version, Url = "https://github.com" + assetPath, Digest = digest.Groups[1].Value };
         }
 
-        static string ReadMetadata(Stream stream)
+        internal static string ReadMetadata(Stream stream)
         {
             const int limit = 2 * 1024 * 1024;
             var result = new StringBuilder();

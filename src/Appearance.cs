@@ -42,7 +42,7 @@ namespace ZapretTrayManager
 
         internal static UiPalette FromName(string name)
         {
-            return name == "dark"
+            return name != "light"
                 ? new UiPalette(0x161B20, 0x20272E, 0x1B2229, 0x687987, 0xF0F5F7, 0xB5C2CC,
                     0xFFC17A, 0xFFAA8A, 0xEDF3F7, 0x172129, 0x2B3640, 0x485763, 0x9DAAB5, 0xFFD191)
                 : new UiPalette(0xF3F5F6, 0xE3E9ED, 0xFAFCFD, 0x78838D, 0x141C23, 0x505E6A,
@@ -477,7 +477,7 @@ namespace ZapretTrayManager
             BackColor = background;
             ForeColor = white;
             StyleTree(this);
-            bool dark = settings.theme == "dark";
+            bool dark = settings.theme != "light";
             SetPrimary(lightTheme, !dark);
             SetPrimary(darkTheme, dark);
             lightTheme.AccessibleDescription = dark ? "" : "Текущая палитра";
