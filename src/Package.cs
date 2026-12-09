@@ -123,31 +123,42 @@ namespace ZapretTrayManager
 
         internal static Release ReleaseFromWebsite()
         {
-            var request = Request(Repository + "/releases/latest");
+            string tag = LatestWebsiteTag(RepoPath, CancellationToken.None);
+            var version = SupportedVersion(tag);
+            return WebsiteAsset(RepoPath, tag, version, AssetName(version), CancellationToken.None);
+        }
+
+        internal static string LatestWebsiteTag(string repoPath, CancellationToken token)
+        {
+            var request = Request("https://github.com" + repoPath + "/releases/latest");
             request.AllowAutoRedirect = false;
-            string tag;
+            using (token.Register(request.Abort))
             using (var response = (HttpWebResponse)request.GetResponse())
             {
                 Uri target;
-                string path = RepoPath + "/releases/tag/";
+                string path = repoPath + "/releases/tag/";
                 if ((int)response.StatusCode < 300 || (int)response.StatusCode >= 400 ||
                     !Uri.TryCreate(request.RequestUri, response.Headers[HttpResponseHeader.Location], out target) ||
                     target.Scheme != Uri.UriSchemeHttps || target.Host != "github.com" ||
                     !target.AbsolutePath.StartsWith(path, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("GitHub не указал адрес стабильного релиза Flowseal.");
-                tag = target.AbsolutePath.Substring(path.Length);
+                    throw new InvalidDataException("GitHub не указал адрес стабильного релиза.");
+                return target.AbsolutePath.Substring(path.Length);
             }
-            var version = SupportedVersion(tag);
-            string name = AssetName(version);
-            string assetPath = RepoPath + "/releases/download/" + tag + "/" + name;
+        }
+
+        internal static Release WebsiteAsset(string repoPath, string tag, Version version, string name, CancellationToken token)
+        {
+            string assetPath = repoPath + "/releases/download/" + tag + "/" + name;
             string page;
-            using (var response = Request(Repository + "/releases/expanded_assets/" + tag).GetResponse())
+            var request = Request("https://github.com" + repoPath + "/releases/expanded_assets/" + tag);
+            using (token.Register(request.Abort))
+            using (var response = request.GetResponse())
                 page = ReadMetadata(response.GetResponseStream());
             var section = Regex.Matches(page, @"<li\b[^>]*>.*?</li>", RegexOptions.Singleline | RegexOptions.IgnoreCase)
                 .Cast<Match>().SingleOrDefault(item =>
                     item.Value.IndexOf("href=\"" + assetPath + "\"", StringComparison.OrdinalIgnoreCase) >= 0);
             var digest = section == null ? Match.Empty : Regex.Match(section.Value, @"\bsha256:([0-9a-f]{64})\b", RegexOptions.IgnoreCase);
-            if (!digest.Success) throw new InvalidDataException("На странице ZIP отсутствует контрольная сумма SHA-256.");
+            if (!digest.Success) throw new InvalidDataException("На странице релиза отсутствует контрольная сумма SHA-256 для " + name + ".");
             return new Release { Version = version, Url = "https://github.com" + assetPath, Digest = digest.Groups[1].Value };
         }
 

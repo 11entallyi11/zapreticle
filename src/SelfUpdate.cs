@@ -33,22 +33,44 @@ namespace ZapretTrayManager
                 }
                 catch (WebException ex)
                 {
+                    int status;
                     using (var response = ex.Response as HttpWebResponse)
-                        if (response != null && response.StatusCode == HttpStatusCode.NotFound)
-                            throw new IOException("Релиз zapret.icle недоступен без входа в GitHub.", ex);
-                    throw;
+                        status = response == null ? 0 : (int)response.StatusCode;
+                    token.ThrowIfCancellationRequested();
+                    if (status != 403 && status != 429 && status < 500) throw;
+                    try { return FindOnWebsite(current, token); }
+                    catch (WebException fallback)
+                    {
+                        if (fallback.Response != null) fallback.Response.Dispose();
+                        token.ThrowIfCancellationRequested();
+                        throw new IOException("Не удалось проверить обновление через GitHub. Откройте страницу релизов zapret.icle в браузере.", fallback);
+                    }
                 }
             }, token);
+        }
+
+        internal static Release FindOnWebsite(Version current, CancellationToken token)
+        {
+            string path = "/" + Repository;
+            string tag = Package.LatestWebsiteTag(path, token);
+            Version version = ReadVersion(tag);
+            return version <= current ? null : Package.WebsiteAsset(path, tag, version, Asset, token);
+        }
+
+        static Version ReadVersion(string tag)
+        {
+            Version version;
+            if (!Regex.IsMatch(tag, @"\Av?\d+\.\d+\.\d+\z") || !Version.TryParse(tag.TrimStart('v'), out version))
+                throw new InvalidDataException("Ожидался стабильный релиз zapret.icle.");
+            return version;
         }
 
         internal static Release Parse(string json, Version current)
         {
             var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
             string tag = Convert.ToString(data["tag_name"]);
-            Version version;
-            if (!Regex.IsMatch(tag, @"\Av?\d+\.\d+\.\d+\z") ||
-                !Version.TryParse(tag.TrimStart('v'), out version) ||
-                Convert.ToBoolean(data["draft"]) || Convert.ToBoolean(data["prerelease"]))
+            Version version = ReadVersion(tag);
+            if (Convert.ToBoolean(data["draft"]) || Convert.ToBoolean(data["prerelease"]))
                 throw new InvalidDataException("Ожидался стабильный релиз zapret.icle.");
             if (version <= current) return null;
             string url = "https://github.com/" + Repository + "/releases/download/" + tag + "/" + Asset;
