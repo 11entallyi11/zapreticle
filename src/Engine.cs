@@ -226,7 +226,7 @@ namespace ZapretTrayManager
             return found;
         }
 
-        internal void StopInstallation(bool exiting = false)
+        internal bool StopInstallation()
         {
             Stop();
             StopLocalService("zapret", EngineNames.Select(name => name + ".exe").ToArray());
@@ -249,18 +249,20 @@ namespace ZapretTrayManager
             });
             if (HasInstallationEngine()) throw new IOException("В этой папке всё ещё есть запущенный winws.");
             // A driver in this portable folder can hold the SYS file after winws exits.
-            if (!OtherEngineRunning())
+            return OtherEngineRunning() || TryStopDrivers(driver => StopLocalService(driver, "WinDivert64.sys", "WinDivert32.sys"));
+        }
+
+        internal static bool TryStopDrivers(Action<string> stop)
+        {
+            bool stopped = true;
+            foreach (string driver in new[] { "WinDivert", "WinDivert14" })
             {
-                foreach (string driver in new[] { "WinDivert", "WinDivert14" })
-                {
-                    try { StopLocalService(driver, "WinDivert64.sys", "WinDivert32.sys"); }
-                    catch (IOException)
-                    {
-                        // Winws is already stopped. A driver cleanup failure must not trap the UI.
-                        if (!exiting) throw;
-                    }
-                }
+                try { stop(driver); }
+                catch (IOException) { stopped = false; }
+                catch (UnauthorizedAccessException) { stopped = false; }
+                catch (System.Security.SecurityException) { stopped = false; }
             }
+            return stopped;
         }
 
         void StopLocalService(string name, params string[] fileNames)

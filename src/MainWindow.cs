@@ -393,8 +393,13 @@ namespace ZapretTrayManager
         {
             if (engine.Running || localEngine)
             {
-                engine.StopInstallation();
+                bool driversStopped = engine.StopInstallation();
                 pendingLaunchNotice = null;
+                if (!driversStopped)
+                {
+                    Notice("zapret выключен. WinDivert не выгружен", true);
+                    return;
+                }
                 Notice("zapret выключен.");
                 if (available != null && !Engine.OtherEngineRunning())
                 {
@@ -545,7 +550,7 @@ namespace ZapretTrayManager
         {
             try
             {
-                engine.StopInstallation(exiting: true);
+                engine.StopInstallation();
                 if (pendingManagerFile != null) SelfUpdate.Schedule(pendingManagerFile, pendingManagerRelease);
             }
             catch (Exception ex)

@@ -133,6 +133,10 @@ namespace ZapretTrayManager
                 window.Show();
                 Application.DoEvents();
                 Check(window.Size == new Size(310, 435), "Wrong window size: " + window.Size);
+                var versionBadge = window.Controls.OfType<Label>().Single(label => label.Text == Application.ProductVersion);
+                Check(versionBadge.AccessibleName.StartsWith("Версия zapret.icle") &&
+                    TextRenderer.MeasureText(versionBadge.Text, versionBadge.Font, Size.Empty, TextFormatFlags.NoPadding).Width <= versionBadge.Width,
+                    "The manager version badge is missing or clipped.");
                 var introField = typeof(MainWindow).GetField("introTimer",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
                 if (introField.GetValue(window) != null)
@@ -301,6 +305,14 @@ namespace ZapretTrayManager
 
         static void Shutdown(string otherPath, string output)
         {
+            var attempts = new System.Collections.Generic.List<string>();
+            bool stopped = Engine.TryStopDrivers(name =>
+            {
+                attempts.Add(name);
+                if (name == "WinDivert") throw new IOException("Simulated driver stop failure");
+            });
+            Check(!stopped && attempts.SequenceEqual(new[] { "WinDivert", "WinDivert14" }),
+                "A driver stop failure must be reported without aborting cleanup.");
             var package = new Package(AppDomain.CurrentDomain.BaseDirectory);
             CheckRunningStrategySwitch(package);
             var path = package.Engine;

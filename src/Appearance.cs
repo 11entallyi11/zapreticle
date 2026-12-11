@@ -55,7 +55,7 @@ namespace ZapretTrayManager
         internal const int WindowWidth = 310, WindowHeight = 435, Margin = 12, ContentWidth = 286;
         internal const int ContentTop = 98, ContentHeight = 286, ActionHeight = 36, Gap = 8;
         internal const string BodyFont = "Segoe UI", DisplayFont = "Bahnschrift", DataFont = "Consolas";
-        internal const float BodySize = 10, CaptionSize = 9, BrandSize = 16, ReadoutSize = 24;
+        internal const float BodySize = 10, CaptionSize = 9, BrandSize = 15, ReadoutSize = 24;
     }
 
     internal static class Wordmark
@@ -365,10 +365,15 @@ namespace ZapretTrayManager
         void Build()
         {
             wordmark = new WordmarkLabel { Text = ProductIdentity.Wordmark, Font = Wordmark.Create(),
-                Bounds = new Rectangle(12, 10, 214, 36), ForeColor = white };
+                Bounds = new Rectangle(12, 10, 180, 36), ForeColor = white };
             var title = wordmark;
             Controls.Add(title);
             title.MouseDown += DragWindow;
+            var managerVersion = FlushText(this, Application.ProductVersion, 192, 10, 32, 36, 8, Tone.Muted);
+            managerVersion.TextAlign = ContentAlignment.MiddleRight;
+            managerVersion.AccessibleName = "Версия zapret.icle " + Application.ProductVersion;
+            managerVersion.MouseDown += DragWindow;
+            toolTips.SetToolTip(managerVersion, managerVersion.AccessibleName);
             MouseDown += (s, e) => { if (e.Y < 56 * ClientSize.Height / UiMetrics.WindowHeight) DragWindow(s, e); };
             Rule(this, 12, 52, UiMetrics.ContentWidth, 1);
             Rule(this, 12, 88, UiMetrics.ContentWidth, 1);
